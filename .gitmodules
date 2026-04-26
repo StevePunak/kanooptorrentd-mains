@@ -1,0 +1,15 @@
+[submodule "KanoopCommonQt"]
+	path = KanoopCommonQt
+	url = git@github.com:StevePunak/KanoopCommonQt.git
+[submodule "KanoopDatabaseQt"]
+	path = KanoopDatabaseQt
+	url = git@github.com:StevePunak/KanoopDatabaseQt.git
+[submodule "KanoopProtocolQt"]
+	path = KanoopProtocolQt
+	url = git@github.com:StevePunak/KanoopProtocolQt.git
+[submodule "KanoopTorrentQt"]
+	path = KanoopTorrentQt
+	url = https://github.com/StevePunak/KanoopTorrentQt.git
+[submodule "KanoopTorrentD"]
+	path = KanoopTorrentD
+	url = https://github.com/StevePunak/KanoopTorrentD.git
