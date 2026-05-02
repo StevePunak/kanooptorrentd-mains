@@ -66,7 +66,37 @@ APP_MANIFEST_PY="${APP_MANIFEST_PY:-$HOME/tmp/torrent-app-spec/app_manifest.py}"
 VERSION="${VERSION:-$(git -C "$DAEMON_REPO" describe --tags --always --dirty 2>/dev/null || echo "0.0.0")}"
 GIT_SHA="$(git -C "$DAEMON_REPO" rev-parse --short HEAD)"
 BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-ARCH="$(uname -m)"
+
+# ── Target arch (read from the daemon binary, NOT the host) ──────────────────
+[[ -x "$DAEMON_BIN" ]] || {
+    echo "    ! Daemon not built at $DAEMON_BIN"
+    echo "    ! Run: cmake --build $BUILD_DIR"
+    exit 1
+}
+case "$(file -bL "$DAEMON_BIN")" in
+    *"ARM aarch64"*) ARCH="aarch64" ;;
+    *"x86-64"*)      ARCH="x86_64" ;;
+    *)               echo "    ! Could not determine target arch from $DAEMON_BIN"; exit 1 ;;
+esac
+HOST_ARCH="$(uname -m)"
+CROSS_COMPILE=0
+[[ "$ARCH" != "$HOST_ARCH" ]] && CROSS_COMPILE=1
+
+# ── Sysroot + cross-readelf (cross-builds only) ──────────────────────────────
+SYSROOT="${SYSROOT:-}"
+TARGET_READELF="${TARGET_READELF:-}"
+if [[ $CROSS_COMPILE -eq 1 ]]; then
+    if [[ -z "$SYSROOT" ]]; then
+        SYSROOT="$(grep -oP -- '--sysroot=\K[^ ]+' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null | head -1)"
+    fi
+    if [[ -z "$TARGET_READELF" ]]; then
+        case "$ARCH" in
+            aarch64) TARGET_READELF="$(command -v aarch64-poky-linux-readelf || command -v aarch64-linux-gnu-readelf || true)" ;;
+        esac
+    fi
+    [[ -d "$SYSROOT" ]] || { echo "    ! SYSROOT not found ($SYSROOT). Set SYSROOT=... or source the SDK env-setup."; exit 1; }
+    [[ -x "$TARGET_READELF" ]] || { echo "    ! Cross readelf not found for $ARCH. Set TARGET_READELF=... or source the SDK env-setup."; exit 1; }
+fi
 
 # Spec validates version as strict semver (\d+\.\d+\.\d+(?:[-+]…)?). If
 # git-describe gave us a non-semver tag (or just a SHA), fall back to 0.0.0
@@ -89,12 +119,8 @@ echo "==> Target    : linux/$ARCH"
 mkdir -p "$STAGE"/{bin,lib,web/{backend,frontend/dist,wheels},scripts}
 
 # ── 1. Daemon binary ─────────────────────────────────────────────────────────
+# (existence already verified during arch detection above)
 echo "==> [1/8] daemon binary"
-[[ -x "$DAEMON_BIN" ]] || {
-    echo "    ! Daemon not built at $DAEMON_BIN"
-    echo "    ! Run: cmake --build $BUILD_DIR"
-    exit 1
-}
 cp "$DAEMON_BIN" "$STAGE/bin/"
 
 # ── 2. Kanoop submodule libs ─────────────────────────────────────────────────
@@ -109,24 +135,66 @@ done
 echo "    + $copied_kanoop files"
 
 # ── 3. Bundled third-party libs (Qt6, libtorrent, …) ─────────────────────────
+#
+# Native build: walk ldd output (handles transitive deps automatically).
+# Cross build:  walk DT_NEEDED entries via the cross-readelf and resolve each
+#               soname inside the sysroot (recursing one level so that, e.g.,
+#               libQt6Network's own dep on libssl gets picked up).
+#
 echo "==> [3/8] third-party libs"
 copied_third=0
-while IFS= read -r line; do
-    [[ "$line" =~ \=\>[[:space:]]+([^[:space:]]+) ]] || continue
-    src="${BASH_REMATCH[1]}"
-    [[ "$src" == "not" || -z "$src" ]] && continue
-    [[ -e "$src" ]] || continue
-    base="$(basename "$src")"
-    case "$base" in
-        libQt6*|libtorrent-rasterbar*|libssl*|libcrypto*|libstdc++*|libgcc_s*|libicu*)
-            real="$(readlink -f "$src")"
-            cp "$real" "$STAGE/lib/$(basename "$real")"
-            [[ "$base" != "$(basename "$real")" ]] && \
-                ln -sf "$(basename "$real")" "$STAGE/lib/$base"
-            copied_third=$((copied_third + 1))
-            ;;
+
+# Returns 0 if the basename matches one of the things we bundle.
+should_bundle() {
+    case "$1" in
+        libQt6*|libtorrent-rasterbar*|libssl*|libcrypto*|libstdc++*|libgcc_s*|libicu*) return 0 ;;
+        *) return 1 ;;
     esac
-done < <(ldd "$DAEMON_BIN")
+}
+
+# Copy a real .so file into stage and a soname symlink if they differ.
+copy_lib() {
+    local src="$1" base
+    base="$(basename "$src")"
+    local real
+    real="$(readlink -f "$src")"
+    [[ -e "$real" ]] || return 0
+    [[ -e "$STAGE/lib/$(basename "$real")" ]] && return 0  # already copied
+    cp "$real" "$STAGE/lib/$(basename "$real")"
+    [[ "$base" != "$(basename "$real")" ]] && \
+        ln -sf "$(basename "$real")" "$STAGE/lib/$base"
+    copied_third=$((copied_third + 1))
+}
+
+if [[ $CROSS_COMPILE -eq 0 ]]; then
+    while IFS= read -r line; do
+        [[ "$line" =~ \=\>[[:space:]]+([^[:space:]]+) ]] || continue
+        src="${BASH_REMATCH[1]}"
+        [[ "$src" == "not" || -z "$src" || ! -e "$src" ]] && continue
+        should_bundle "$(basename "$src")" || continue
+        copy_lib "$src"
+    done < <(ldd "$DAEMON_BIN")
+else
+    # BFS over DT_NEEDED: start from the daemon, follow into bundled-eligible
+    # libs to capture their transitive deps too (libssl→libcrypto, etc.).
+    queue=("$DAEMON_BIN")
+    declare -A seen=()
+    while [[ ${#queue[@]} -gt 0 ]]; do
+        current="${queue[0]}"; queue=("${queue[@]:1}")
+        [[ -n "${seen[$current]:-}" ]] && continue
+        seen[$current]=1
+        while IFS= read -r soname; do
+            [[ -z "$soname" ]] && continue
+            should_bundle "$soname" || continue
+            # Find the soname in the sysroot.
+            src="$(find "$SYSROOT/usr/lib" "$SYSROOT/lib" -maxdepth 3 -name "$soname" 2>/dev/null | head -1)"
+            [[ -z "$src" ]] && continue
+            real="$(readlink -f "$src")"
+            copy_lib "$src"
+            queue+=("$real")
+        done < <("$TARGET_READELF" -d "$current" 2>/dev/null | awk '/NEEDED/ { match($0, /\[(.*)\]/, m); print m[1] }')
+    done
+fi
 echo "    + $copied_third files"
 
 # ── 4. Frontend ──────────────────────────────────────────────────────────────
@@ -286,17 +354,30 @@ MANIFEST
 # Sanity-check JSON.
 python3 -m json.tool < "$STAGE/manifest.json" > /dev/null
 
-# Validate against the spec if app_manifest.py is reachable.
+# Validate against the spec if app_manifest.py + pydantic are available.
+# Pydantic isn't required for packaging — if the system python lacks it,
+# warn and continue. Catching it locally still beats waiting for stilgar
+# to reject the upload.
 if [[ -f "$APP_MANIFEST_PY" ]]; then
     spec_dir="$(dirname "$APP_MANIFEST_PY")"
-    python3 - <<PY
+    rc=0
+    python3 - <<PY 2>/tmp/pkg-validate.err || rc=$?
 import sys, json
 sys.path.insert(0, "$spec_dir")
-from app_manifest import AppManifest
+try:
+    from app_manifest import AppManifest
+except ModuleNotFoundError as exc:
+    print(f"{exc}", file=sys.stderr)
+    sys.exit(2)
 with open("$STAGE/manifest.json") as f:
     AppManifest.model_validate(json.load(f))
-print("    + manifest validates against AppManifest schema")
 PY
+    case $rc in
+        0) echo "    + manifest validates against AppManifest schema" ;;
+        2) echo "    ! pydantic not installed in system python — skipping schema validation" ;;
+        *) cat /tmp/pkg-validate.err >&2; exit 1 ;;
+    esac
+    rm -f /tmp/pkg-validate.err
 else
     echo "    ! app_manifest.py not at $APP_MANIFEST_PY — skipping validation"
 fi
