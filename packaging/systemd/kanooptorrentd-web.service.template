@@ -1,0 +1,20 @@
+[Unit]
+Description=KanoopTorrentD Web Admin (FastAPI)
+After=kanooptorrentd.service
+Requires=kanooptorrentd.service
+
+[Service]
+Type=simple
+User=stilgar
+Group=stilgar
+WorkingDirectory=${INSTALL}/web/backend
+
+# Logs land in the persistent partition so they survive a re-flash.
+Environment=XDG_DATA_HOME=${PERSIST}/apps/kanooptorrentd/data
+
+ExecStart=${INSTALL}/web/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port ${web.port}
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
