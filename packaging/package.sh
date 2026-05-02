@@ -175,9 +175,14 @@ if [[ $CROSS_COMPILE -eq 0 ]]; then
         copy_lib "$src"
     done < <(ldd "$DAEMON_BIN")
 else
-    # BFS over DT_NEEDED: start from the daemon, follow into bundled-eligible
-    # libs to capture their transitive deps too (libssl→libcrypto, etc.).
+    # BFS over DT_NEEDED: start from the daemon AND every Kanoop lib we just
+    # copied (since the daemon's own DT_NEEDED doesn't include libtorrent —
+    # only libKanoopTorrentQt does, and Kanoop libs aren't in should_bundle
+    # so the walker wouldn't recurse into them otherwise).
     queue=("$DAEMON_BIN")
+    for kanlib in "$STAGE/lib"/libKanoop*Qt.so.[0-9]*; do
+        [[ -e "$kanlib" ]] && queue+=("$kanlib")
+    done
     declare -A seen=()
     while [[ ${#queue[@]} -gt 0 ]]; do
         current="${queue[0]}"; queue=("${queue[@]:1}")
