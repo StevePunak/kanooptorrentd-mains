@@ -30,7 +30,7 @@
 # Knobs (env vars):
 #   BUILD_DIR         CMake build dir (default build/Desktop_Qt_6_10_1-Debug)
 #   OUT_DIR           Where to drop the archive (default dist/)
-#   PYTHON_VERSION    Target Python (default 3.11)
+#   PYTHON_VERSION    Target Python (default 3.13 — matches stilgar's image)
 #   VERSION           Override version string (default: git describe → 0.0.0)
 #   APP_MANIFEST_PY   Path to the spec's app_manifest.py for local validation
 #                     (default ~/tmp/torrent-app-spec/app_manifest.py)
@@ -59,7 +59,7 @@ DAEMON_BIN="$BUILD_DIR/KanoopTorrentD/kanooptorrentd"
 KANOOP_LIBS_GLOB=("$BUILD_DIR"/Kanoop{Common,Database,Protocol,Torrent}Qt/libKanoop*.so*)
 
 OUT_DIR="${OUT_DIR:-$WORKSPACE/dist}"
-PYTHON_VERSION="${PYTHON_VERSION:-3.11}"
+PYTHON_VERSION="${PYTHON_VERSION:-3.13}"
 APP_MANIFEST_PY="${APP_MANIFEST_PY:-$HOME/tmp/torrent-app-spec/app_manifest.py}"
 
 # ── Version ──────────────────────────────────────────────────────────────────
