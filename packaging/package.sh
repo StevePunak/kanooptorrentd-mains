@@ -345,7 +345,7 @@ cat > "$STAGE/manifest.json" <<MANIFEST
       "label": "Proxy mode",
       "type": "select",
       "choices": ["direct", "socks5_strict"],
-      "default": "direct",
+      "default": "socks5_strict",
       "description": "In socks5_strict mode the daemon refuses to torrent until the SOCKS5 proxy is verified reachable."
     },
     {
