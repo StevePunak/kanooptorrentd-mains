@@ -191,8 +191,11 @@ else
         while IFS= read -r soname; do
             [[ -z "$soname" ]] && continue
             should_bundle "$soname" || continue
-            # Find the soname in the sysroot.
-            src="$(find "$SYSROOT/usr/lib" "$SYSROOT/lib" -maxdepth 3 -name "$soname" 2>/dev/null | head -1)"
+            # Find the soname in the sysroot. Exclude .debug/ — Yocto stores
+            # detached debug info there as ELF files that LOOK like the real
+            # library but have their dynamic section stripped, so they bundle
+            # cleanly and then crash the loader at runtime.
+            src="$(find "$SYSROOT/usr/lib" "$SYSROOT/lib" -maxdepth 3 -name "$soname" -not -path "*/.debug/*" 2>/dev/null | head -1)"
             [[ -z "$src" ]] && continue
             real="$(readlink -f "$src")"
             copy_lib "$src"
