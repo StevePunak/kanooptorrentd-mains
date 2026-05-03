@@ -154,7 +154,7 @@ copied_third=0
 should_bundle() {
     case "$1" in
         libQt6*|libtorrent-rasterbar*|libssl*|libcrypto*|libstdc++*|libgcc_s*|libicu*) return 0 ;;
-        libpcre2*|libzstd*|libglib-2.0*|libz.so*) return 0 ;;
+        libpcre2*|libzstd*|libglib-2.0*|libz.so*|libsqlite3*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -182,13 +182,38 @@ if [[ $CROSS_COMPILE -eq 0 ]]; then
         copy_lib "$src"
     done < <(ldd "$DAEMON_BIN")
 else
-    # BFS over DT_NEEDED: start from the daemon AND every Kanoop lib we just
-    # copied (since the daemon's own DT_NEEDED doesn't include libtorrent —
-    # only libKanoopTorrentQt does, and Kanoop libs aren't in should_bundle
-    # so the walker wouldn't recurse into them otherwise).
+    # Qt plugins the daemon needs at runtime. These aren't DT_NEEDED of any
+    # lib we bundle — Qt dlopens them by name from QT_PLUGIN_PATH — so the
+    # BFS below would never see them. Copy them in first, then add them to
+    # the walk seed so their own deps (e.g. libsqlite3 for libqsqlite) get
+    # picked up.
+    #
+    #   sqldrivers/libqsqlite.so       — QSQLITE driver for the library DB
+    #   tls/libqopensslbackend.so      — Qt's OpenSSL backend for HTTPS
+    #                                    (ProxyVerifier hits api.ipify.org)
+    plugins_to_bundle=(
+        "sqldrivers/libqsqlite.so"
+        "tls/libqopensslbackend.so"
+    )
+    copied_plugins=0
+    for p in "${plugins_to_bundle[@]}"; do
+        psrc="$SYSROOT/usr/lib/plugins/$p"
+        [[ -f "$psrc" ]] || { echo "    ! Missing Qt plugin in sysroot: $p"; exit 1; }
+        mkdir -p "$STAGE/plugins/$(dirname "$p")"
+        cp "$psrc" "$STAGE/plugins/$p"
+        copied_plugins=$((copied_plugins + 1))
+    done
+
+    # BFS over DT_NEEDED: start from the daemon, every Kanoop lib we just
+    # copied (the daemon's own DT_NEEDED doesn't include libtorrent — only
+    # libKanoopTorrentQt does), and the Qt plugins (so libsqlite3 etc. get
+    # picked up).
     queue=("$DAEMON_BIN")
     for kanlib in "$STAGE/lib"/libKanoop*Qt.so.[0-9]*; do
         [[ -e "$kanlib" ]] && queue+=("$kanlib")
+    done
+    for plugin in "$STAGE/plugins"/*/*.so; do
+        [[ -e "$plugin" ]] && queue+=("$plugin")
     done
     declare -A seen=()
     while [[ ${#queue[@]} -gt 0 ]]; do
@@ -210,7 +235,7 @@ else
         done < <("$TARGET_READELF" -d "$current" 2>/dev/null | awk '/NEEDED/ { match($0, /\[(.*)\]/, m); print m[1] }')
     done
 fi
-echo "    + $copied_third files"
+echo "    + $copied_third libs${copied_plugins:+, $copied_plugins plugins}"
 
 # ── 4. Frontend ──────────────────────────────────────────────────────────────
 echo "==> [4/8] frontend (npm run build)"
@@ -271,6 +296,7 @@ cat > "$STAGE/manifest.json" <<MANIFEST
       "type": "simple",
       "environment": {
         "LD_LIBRARY_PATH": "$INSTALL_PATH/lib",
+        "QT_PLUGIN_PATH":  "$INSTALL_PATH/plugins",
         "XDG_CONFIG_HOME": "$INSTALL_PATH/state/config",
         "XDG_DATA_HOME":   "$INSTALL_PATH/logs"
       }
