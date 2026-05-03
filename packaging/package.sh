@@ -145,9 +145,16 @@ echo "==> [3/8] third-party libs"
 copied_third=0
 
 # Returns 0 if the basename matches one of the things we bundle.
+#
+# Anything libc-family (libc, libm, libpthread, libdl, ld-linux, libresolv, …)
+# stays unbundled — it must come from the appliance's glibc to avoid loader/ABI
+# splits. Everything else Qt or libtorrent transitively pulls in goes through
+# here. Stilgar's image is minimal: pcre2, zstd, glib, zlib are *not* present,
+# so Qt6Core fails at load time without them.
 should_bundle() {
     case "$1" in
         libQt6*|libtorrent-rasterbar*|libssl*|libcrypto*|libstdc++*|libgcc_s*|libicu*) return 0 ;;
+        libpcre2*|libzstd*|libglib-2.0*|libz.so*) return 0 ;;
         *) return 1 ;;
     esac
 }
