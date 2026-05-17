@@ -59,6 +59,22 @@ Public headers are exposed under `include/Kanoop/` and consumed as `#include <Ka
 - **`KanoopTorrentDaemon`** — `QObject` that owns the `TorrentClient` session; `start()` / `stop()` lifecycle hooked to `QCoreApplication::aboutToQuit`. Most behavior is `// TODO`.
 - **No settings layer yet.** Waiting on a non-GUI `AppSettings` base class to land in KanoopCommonQt; until then the daemon uses hardcoded defaults from `QStandardPaths::AppLocalDataLocation`.
 
+### Database schema and migrations
+
+`LibraryDataSource` (subclass of `KanoopDatabaseQt`'s `DataSource`) owns the SQLite library DB at `~/.local/share/.../library.sqlite`. The schema is managed by a versioned-migration framework keyed off SQLite's `PRAGMA user_version`.
+
+**Single source of truth for the baseline**: `KanoopTorrentD/src/database/schema.sql`. This is the **frozen v1 baseline** — never grow it. Author it via a modelling tool (sqlitestudio / DBeaver / dbschema / …), export the DDL, and let the tool round-trip the file. **Do not inline schema as C++ string literals** in `createSql()`; it just calls `QFile(":/database/schema.sql")` and returns the bytes.
+
+**Forward changes**: every schema change after v1 ships as a script under `KanoopTorrentD/src/database/migrate/kanooptorrentd/<N>/NN-<short-name>.sql`, registered in `KanoopTorrentD/src/migrations.qrc`. Bump `SCHEMA_VERSION` in `librarydatasource.cpp` to match the highest dir.
+
+**Lifecycle on open** (see `LibraryDataSource::migrate()`):
+1. `createSql()` runs first — `IF NOT EXISTS` makes it idempotent on populated DBs.
+2. Read `PRAGMA user_version`. If `0` and no scripts exist in `(0, SCHEMA_VERSION]`, stamp `SCHEMA_VERSION` and exit (bootstrap path for fresh installs and the original stilgar deployment).
+3. Otherwise walk script dirs in `(stored, SCHEMA_VERSION]` in numeric order, run each `.sql` (scripts within a dir sort by filename — use `NN-` prefixes), stamp the new version at the end.
+4. Fail-loud on any script error — `migrate()` returns false and the daemon refuses to bring up libtorrent against a half-migrated DB.
+
+**Pitfall to avoid**: if you find yourself editing `schema.sql` to add a column, stop. The convention is that `schema.sql` is frozen at v1; the new column belongs in `migrate/<next-N>/`. Editing the baseline silently breaks any DB that's already been stamped, because the migration walker won't re-run the baseline against existing tables (`CREATE TABLE IF NOT EXISTS` is a no-op once the table exists).
+
 ### Compile rules
 
 C++20 for the daemon (libraries use their own standard, typically C++17/11). All targets compile with `-Wextra -Wall -Werror`. `QT_DEPRECATED_WARNINGS` and `QT_DISABLE_DEPRECATED_BEFORE=0x060000` are set.
