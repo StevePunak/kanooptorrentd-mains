@@ -20,6 +20,27 @@ set -euo pipefail
 : "${APP_ID:?APP_ID not set}"
 : "${INSTALL_DIR:?INSTALL_DIR not set}"
 
+# ── One-shot migration: library.sqlite moved from logs/ to state/ ────────────
+#
+# Pre-2026-05-10 packages set XDG_DATA_HOME=$INSTALL_DIR/logs, so the daemon's
+# QStandardPaths::AppLocalDataLocation resolved under logs/, putting the DB
+# inside the logs subtree. The current manifest reserves logs/ for regenerable
+# text via XDG_CACHE_HOME and points XDG_DATA_HOME at state/ so
+# backup_paths: ["state"] does the right thing. Move any pre-existing DB files
+# over before services start. Idempotent: a no-op once the new path is populated.
+#
+OLD_DB_DIR="$INSTALL_DIR/logs/Kanoop/kanooptorrentd"
+NEW_DB_DIR="$INSTALL_DIR/state/Kanoop/kanooptorrentd"
+if [[ -f "$OLD_DB_DIR/library.sqlite" && ! -f "$NEW_DB_DIR/library.sqlite" ]]; then
+    mkdir -p "$NEW_DB_DIR"
+    for sfx in "" "-wal" "-shm" "-journal"; do
+        if [[ -f "$OLD_DB_DIR/library.sqlite$sfx" ]]; then
+            mv "$OLD_DB_DIR/library.sqlite$sfx" "$NEW_DB_DIR/library.sqlite$sfx"
+        fi
+    done
+    rmdir "$OLD_DB_DIR" 2>/dev/null || true
+fi
+
 # ── Seed the daemon INI ──────────────────────────────────────────────────────
 #
 # The daemon's service unit sets:
@@ -31,6 +52,13 @@ INI_DIR="$INSTALL_DIR/state/config/Kanoop"
 INI="$INI_DIR/kanooptorrentd.ini"
 mkdir -p "$INI_DIR"
 
+# Only seed if absent — on reinstall/upgrade, stilgar's installer has already
+# restored the existing INI as part of the backup_paths snapshot/restore cycle,
+# and the user's runtime edits (proxy creds, library paths, rate caps, etc.)
+# would be wiped if we re-wrote it from the install-form defaults in config.env.
+if [[ -f "$INI" ]]; then
+    echo "post.sh: INI already present at $INI — leaving as-is"
+else
 cat > "$INI" <<INI
 [General]
 download_dir=${DOWNLOAD_DIR:-$INSTALL_DIR/downloads}
@@ -47,6 +75,7 @@ username=${PROXY_USERNAME:-}
 password=${PROXY_PASSWORD:-}
 verify_url=${PROXY_VERIFY_URL:-https://api.ipify.org}
 INI
+fi
 
 # ── Build the FastAPI venv from bundled wheels ───────────────────────────────
 #
@@ -71,4 +100,10 @@ if id "$APP_USER" >/dev/null 2>&1; then
     chown -R "$APP_USER:$APP_USER" \
         "$INSTALL_DIR/state/config" \
         "$INSTALL_DIR/web/.venv"
+    # state/Kanoop is created either by the migration above (post-upgrade) or
+    # by the daemon on first run. The migration's mkdir is root-owned even
+    # though the moved files keep their original ownership; reconcile here.
+    if [[ -d "$INSTALL_DIR/state/Kanoop" ]]; then
+        chown -R "$APP_USER:$APP_USER" "$INSTALL_DIR/state/Kanoop"
+    fi
 fi

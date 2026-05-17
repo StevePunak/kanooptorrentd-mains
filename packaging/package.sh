@@ -272,8 +272,10 @@ chmod +x "$STAGE/scripts"/*.sh
 echo "==> [8/8] manifest.json"
 
 # Service unit env: pin LD_LIBRARY_PATH at the bundled libs, point QSettings
-# (XDG_CONFIG_HOME) at state/config so post.sh's seeded INI is found, and
-# point Log/AppLocalDataLocation (XDG_DATA_HOME) at logs/.
+# (XDG_CONFIG_HOME) at state/config so post.sh's seeded INI is found, point
+# durable data (XDG_DATA_HOME) at state/ — that's where library.sqlite + fast-
+# resume files land, and what backup_paths captures — and point regenerable
+# logs (XDG_CACHE_HOME) at logs/ so they stay out of backups.
 INSTALL_PATH="/data/apps/$APP_ID"
 
 cat > "$STAGE/manifest.json" <<MANIFEST
@@ -298,7 +300,8 @@ cat > "$STAGE/manifest.json" <<MANIFEST
         "LD_LIBRARY_PATH": "$INSTALL_PATH/lib",
         "QT_PLUGIN_PATH":  "$INSTALL_PATH/plugins",
         "XDG_CONFIG_HOME": "$INSTALL_PATH/state/config",
-        "XDG_DATA_HOME":   "$INSTALL_PATH/logs"
+        "XDG_DATA_HOME":   "$INSTALL_PATH/state",
+        "XDG_CACHE_HOME":  "$INSTALL_PATH/logs"
       }
     },
     {
@@ -311,7 +314,8 @@ cat > "$STAGE/manifest.json" <<MANIFEST
       "type": "simple",
       "environment": {
         "DAEMON_BASE_URL": "http://127.0.0.1:8901",
-        "XDG_DATA_HOME":   "$INSTALL_PATH/logs"
+        "XDG_CACHE_HOME":  "$INSTALL_PATH/logs",
+        "WEB_ROOT_PATH":   "/apps/$APP_ID"
       }
     }
   ],
@@ -322,6 +326,7 @@ cat > "$STAGE/manifest.json" <<MANIFEST
     "requires_admin": true
   },
   "data_dirs": ["downloads", "state", "logs"],
+  "backup_paths": ["state"],
   "config": [
     {
       "key": "DOWNLOAD_DIR",
