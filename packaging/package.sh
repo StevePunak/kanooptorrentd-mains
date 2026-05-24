@@ -325,6 +325,35 @@ cat > "$STAGE/manifest.json" <<MANIFEST
     "strip_prefix": true,
     "requires_admin": true
   },
+  "mounts": [
+    {
+      "name": "movies",
+      "what": "//media-02/Movies",
+      "where": "/mnt/movies",
+      "type": "cifs",
+      "options": "vers=3.0,iocharset=utf8,nofail,_netdev,noperm,credentials=/data/nas/credentials/movies",
+      "automount": true,
+      "idle_timeout_seconds": 600
+    },
+    {
+      "name": "music",
+      "what": "//media-02/Curated Music",
+      "where": "/mnt/music",
+      "type": "cifs",
+      "options": "vers=3.0,iocharset=utf8,nofail,_netdev,noperm,credentials=/data/nas/credentials/music",
+      "automount": true,
+      "idle_timeout_seconds": 600
+    },
+    {
+      "name": "tvshows",
+      "what": "//media-02/TV Shows",
+      "where": "/mnt/tvshows",
+      "type": "cifs",
+      "options": "vers=3.0,iocharset=utf8,nofail,_netdev,noperm,credentials=/data/nas/credentials/tvshows",
+      "automount": true,
+      "idle_timeout_seconds": 600
+    }
+  ],
   "data_dirs": ["downloads", "state", "logs"],
   "backup_paths": ["state"],
   "config": [
@@ -386,7 +415,9 @@ cat > "$STAGE/manifest.json" <<MANIFEST
     }
   ],
   "hooks": {
-    "post_install": "scripts/post.sh"
+    "post_install": "scripts/post.sh",
+    "pre_backup":   "scripts/pre-backup.sh",
+    "post_backup":  "scripts/post-backup.sh"
   },
   "health": {
     "service": "web",
